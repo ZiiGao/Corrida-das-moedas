@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Corrida das moedas</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1d2b53">
+<link rel="icon" href="icon-192.png">
+<meta name="claude:search" content="Jogo 3D de corrida no navegador. Você guia um carrinho por três faixas, desvia de obstáculos e pega moedas. Visual colorido de brinquedo, estilo corrida infinita.">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--ceu:#8fd3f4;--tinta:#1d2b53;--papel:#fff;--ouro:#ffc93c;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--ceu:#1b2450;--tinta:#fff;--papel:#27346b;color-scheme:dark}}
+:root[data-theme="dark"]{--ceu:#1b2450;--tinta:#fff;--papel:#27346b;color-scheme:dark}
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:var(--ceu);color:var(--tinta);font-family:Fredoka,system-ui,sans-serif;position:relative;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block;position:absolute;inset:0}
+#placar{position:absolute;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;font-size:20px;font-weight:700;pointer-events:none}
+#placar span{background:var(--papel);padding:6px 14px;border-radius:99px}
+#tela{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:20px}
+#caixa{background:var(--papel);border-radius:20px;padding:22px;text-align:center;max-width:320px}
+h1{margin:0 0 8px;font-size:30px}
+p{margin:0 0 16px;line-height:1.4}
+button{font:700 20px Fredoka,system-ui,sans-serif;background:var(--ouro);color:#1d2b53;border:0;border-radius:99px;padding:12px 32px;cursor:pointer}
+#abrir,#mapa{display:block;margin:10px auto 0}
+#tela.naLoja{align-items:flex-start;padding-top:56px}
+#loja{background:var(--papel);border-radius:20px;padding:14px;width:100%;max-width:340px;text-align:center}
+#lista{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}
+#lista button{font-size:15px;padding:8px;border-radius:12px;background:transparent;color:var(--tinta);border:3px solid #8886}
+#lista button.usando{border-color:var(--ouro)}
+#voltar{font-size:17px;padding:8px 24px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="placar"><span id="moedas">Moedas: 0</span><span id="dist">0 m</span></div>
+<div id="aviso" style="position:absolute;top:64px;left:0;right:0;text-align:center;font-size:22px;font-weight:700;color:#fff;text-shadow:0 2px 4px #000;pointer-events:none"></div>
+<div id="tela"><div id="caixa">
+<h1 id="titulo">Corrida das moedas</h1>
+<p id="texto">Toque na esquerda ou na direita da tela (ou use as setas) para trocar de faixa.</p>
+<button id="jogar">Jogar</button>
+<button id="abrir">Lojinha</button>
+<button id="mapa">Mapa: Campo</button>
+</div>
+<div id="loja" hidden><b id="saldo"></b><div id="lista"></div><button id="voltar">Voltar</button></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+if(!window.THREE){$('texto').textContent='Não foi possível carregar o 3D. Verifique a internet e reabra a página.';$('jogar').hidden=true;$('abrir').hidden=true;}
+else{
+const cena=new THREE.Scene(), cam=new THREE.PerspectiveCamera(65,1,.1,200);
+const r=new THREE.WebGLRenderer({antialias:true,alpha:true});
+r.setPixelRatio(Math.min(devicePixelRatio,2));
+document.body.prepend(r.domElement);
+function ajustar(){const w=document.body.clientWidth,h=document.body.clientHeight;r.setSize(w,h);cam.aspect=w/h;cam.fov=w<h?72:55;cam.updateProjectionMatrix();}
+addEventListener('resize',ajustar);ajustar();
+cam.position.set(0,4.5,8);cam.lookAt(0,0,-6);
+cena.add(new THREE.HemisphereLight(0xffffff,0x446633,.9));
+const sol=new THREE.DirectionalLight(0xffffff,.6);sol.position.set(4,8,5);cena.add(sol);
+const mat=c=>new THREE.MeshLambertMaterial({color:c});
+function caixa(w,h,d,c,x,y,z,pai=cena){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat(c));m.position.set(x,y,z);pai.add(m);return m;}
+const chao=caixa(400,.1,200,0x6cc24a,0,-.2,-80);
+const pista=caixa(7,.1,200,0x4a4e69,0,-.1,-80);
+const matCopa=mat(0x2d6a4f),matNeve=mat(0xffffff),matTronco=mat(0x8d5524),matCacto=mat(0x2e8b57);
+const enfeites=[];
+for(let i=0;i<24;i++){
+  for(const x of [-1.15,1.15]) enfeites.push(caixa(.1,.02,2,0xffffff,x,0,-i*5));
+}
+for(let i=0;i<14;i++){
+  const g=new THREE.Group();
+  caixa(.3,1,.3,0x8d5524,0,.5,0,g).material=matTronco;
+  // cacto: tronco e dois braços
+  for(const [w,h,d,px,py] of [[.45,2.4,.45,0,1.2],[.5,.28,.3,-.45,1.1],[.28,.8,.3,-.65,1.5],[.5,.28,.3,.45,1.5],[.28,.7,.3,.65,1.85]])caixa(w,h,d,0,px,py,0,g).material=matCacto;
+  const copa=new THREE.Mesh(new THREE.ConeGeometry(.9,1.8,7),matCopa);
+  const gorro=new THREE.Mesh(new THREE.ConeGeometry(.5,1,7),matNeve);gorro.position.y=2.35;g.add(gorro);copa.position.y=1.8;g.add(copa);
+  g.position.set((i%2?1:-1)*(5+Math.random()*3),0,-i*8.5);cena.add(g);enfeites.push(g);
+}
+const carro=new THREE.Group();cena.add(carro);
+const rodaG=new THREE.CylinderGeometry(.3,.3,.25,14);rodaG.rotateZ(Math.PI/2);
+const V=0xbde0fe;
+// cada peça: largura, altura, comprimento, cor, x, y, z
+const carros=[
+{nome:'Vermelhinho',preco:0,p:[[1.2,.45,2,0xef233c,0,.5,0],[1,.4,.9,V,0,.9,.15]]},
+{nome:'Táxi',preco:15,p:[[1.2,.45,2,0xffd000,0,.5,0],[1,.4,1,V,0,.9,.1],[.5,.2,.3,0x222222,0,1.2,.1]]},
+{nome:'Caminhonete',preco:30,p:[[1.3,.5,2.2,0x2a9d8f,0,.6,0],[1.2,.6,.8,V,0,1.1,-.3],[.12,.3,1,0x2a9d8f,-.59,1,.55],[.12,.3,1,0x2a9d8f,.59,1,.55]]},
+{nome:'Polícia',preco:50,p:[[1.2,.45,2,0x14213d,0,.5,0],[1,.4,1,0xffffff,0,.9,.1],[.35,.18,.3,0xff0000,-.2,1.2,.1],[.35,.18,.3,0x0066ff,.2,1.2,.1]]},
+{nome:'Fórmula',preco:80,p:[[.6,.3,2.3,0xff5d8f,0,.4,0],[1.5,.1,.4,0x222222,0,.3,-1.1],[1.4,.12,.45,0xff5d8f,0,.95,1],[.12,.5,.2,0x222222,0,.65,1],[.35,.35,.35,0xffffff,0,.7,.1]]},
+{nome:'Ônibus',preco:120,p:[[1.3,1.3,2.4,0x8338ec,0,1,0],[1.32,.4,2,V,0,1.25,0]]}];
+let saldo=0,meus=[0],atual=0;
+try{const s=JSON.parse(localStorage.getItem('garagem'));if(s){saldo=s.saldo;meus=s.meus;atual=s.atual;}}catch(e){}
+const salvar=()=>{try{localStorage.setItem('garagem',JSON.stringify({saldo,meus,atual}))}catch(e){}};
+function montar(g=carro,modelo=carros[atual]){
+  while(g.children.length)g.remove(g.children[0]);
+  const brilho=c=>new THREE.MeshPhongMaterial({color:c,shininess:90,specular:0x777777});
+  const peca=(geo,c,x,y,z)=>{const m=new THREE.Mesh(geo,brilho(c));m.position.set(x,y,z);g.add(m);return m;};
+  const bloco=(w,h,d,c,x,y,z)=>peca(new THREE.BoxGeometry(w,h,d),c,x,y,z);
+  // peças grandes viram lataria arredondada; a cabine ganha para-brisa inclinado
+  const forma=(w,h,d,c,x,y,z,s)=>{
+    const f=new THREE.Shape();f.moveTo(-d/2,-h/2);f.lineTo(d/2,-h/2);f.lineTo(d/2-s*.4,h/2);f.lineTo(-d/2+s,h/2);
+    const geo=new THREE.ExtrudeGeometry(f,{depth:w-.12,bevelEnabled:true,bevelSize:.06,bevelThickness:.06,bevelSegments:3});
+    geo.rotateY(-Math.PI/2);geo.translate((w-.12)/2,0,0);peca(geo,c,x,y,z);
+  };
+  const [w,h,d,cor]=modelo.p[0];
+  for(const [pw,ph,pd,c,x,y,z] of modelo.p){
+    const cabine=ph>=.3&&pd>=.8&&pd<=1.1&&pw>=1;
+    if(ph>=.3&&pd>=.8)forma(pw,ph,pd,cabine?0x35516e:c,x,y,z,cabine?pd*.32:.12);
+    else bloco(pw,ph,pd,c,x,y,z);
+    if(cabine)bloco(pw+.02,.08,pd*.55,c===V?cor:c,x,y+ph/2+.04,z+pd*.08);
+  }
+  for(const s of [-1,1]){
+    const lx=s*Math.max(.12,w/2-.22);
+    bloco(.26,.13,.08,0xfff6c2,lx,.58,-d/2-.04);
+    bloco(.26,.13,.08,0xd00000,lx,.58,d/2+.04).material.emissive.set(0x660000);
+    if(w>1)bloco(.2,.14,.12,cor,s*(w/2+.1),.8,-.35);
+  }
+  bloco(w+.04,.16,.14,0x222222,0,.34,-d/2);bloco(w+.04,.16,.14,0x222222,0,.34,d/2);
+  bloco(.4,.14,.04,0xffffff,0,.48,d/2+.09);
+  const calota=new THREE.CylinderGeometry(.15,.15,.29,12);calota.rotateZ(Math.PI/2);
+  for(const x of [-.68,.68])for(const z of [-.65,.65]){peca(rodaG,0x151515,x,.3,z);peca(calota,0xcfd4da,x,.3,z);}
+}
+function loja(){
+  $('saldo').textContent='Suas moedas: '+saldo;$('lista').textContent='';
+  carros.forEach((c,i)=>{
+    const b=document.createElement('button'),tem=meus.includes(i);
+    b.textContent=c.nome+': '+(i===atual?'usando':tem?'usar':c.preco+' moedas');
+    if(i===atual)b.className='usando';
+    b.disabled=!tem&&saldo<c.preco;if(b.disabled)b.style.opacity=.5;
+    b.onclick=()=>{if(!meus.includes(i)){saldo-=c.preco;meus.push(i);}atual=i;salvar();montar();loja();placar();};
+    $('lista').append(b);
+  });
+}
+function verLoja(sim){$('caixa').hidden=sim;$('loja').hidden=!sim;$('tela').classList.toggle('naLoja',sim);if(sim){carro.position.x=0;itens.forEach(i=>cena.remove(i.o));itens=[];loja();}}
+$('abrir').onclick=()=>verLoja(true);$('voltar').onclick=()=>verLoja(false);
+montar();
+// céu: alto, horizonte, montanha, neve no pico; chão, pista, árvore
+const mapas=[
+{nome:'Campo',ceu:['#1e6fd9','#cdeeff'],monte:'#5b8db8',pico:'#eaf6ff',chao:0x6cc24a,pista:0x4a4e69,copa:0x2d6a4f},
+{nome:'Neve',ceu:['#6f8fb8','#e8f0f8'],monte:'#8ea3bf',pico:'#ffffff',chao:0xf4f8ff,pista:0x8d99ae,copa:0x1f4e46},
+{nome:'Deserto',ceu:['#3a86c8','#ffd9a0'],monte:'#c8794a',pico:'#e8a46c',chao:0xe9c46a,pista:0x6b5b53,copa:0x7a8b2f},
+{nome:'Noite',ceu:['#050a24','#3b3f7a'],monte:'#171c45',pico:'#59609c',chao:0x1f4d3a,pista:0x2b2d42,copa:0x143d30}];
+let mapaAtual=0;
+try{mapaAtual=(+localStorage.getItem('mapa')||0)%mapas.length}catch(e){}
+function ceu(m){
+  const c=document.createElement('canvas'),W=c.width=1024,H=c.height=1024,x=c.getContext('2d');
+  const hz=H*(.5-.161/Math.tan(cam.fov*Math.PI/360));
+  const g=x.createLinearGradient(0,0,0,hz);g.addColorStop(0,m.ceu[0]);g.addColorStop(1,m.ceu[1]);
+  x.fillStyle=g;x.fillRect(0,0,W,H);
+  const noite=m.nome==='Noite',prop=(W/H)/cam.aspect;
+  const bola=(px,py,raio,cor)=>{x.fillStyle=cor;x.beginPath();x.ellipse(px,py,raio*prop,raio,0,0,7);x.fill();};
+  if(noite)for(let i=0;i<160;i++)bola(Math.random()*W,Math.random()*hz,1+Math.random()*2,'#fff');
+  for(const [raio,a] of [[75,.12],[55,.2],[38,1]])bola(W*.76,hz*.42,raio,noite?`rgba(230,235,255,${a})`:`rgba(255,240,170,${a})`);
+  if(!noite){x.filter='blur(5px)';for(const [px,py,s] of [[.15,.55,1],[.45,.3,.7],[.9,.7,.8],[.6,.68,.5]])for(let i=0;i<7;i++)bola(W*px+(i-3)*30*s*prop,hz*py-Math.sin(i/6*3.14)*20*s,(22+Math.sin(i*2)*8)*s,'rgba(255,255,255,.85)');x.filter='none';}
+  for(const [px,alt,larg] of [[.08,.4,.2],[.3,.28,.18],[.52,.5,.25],[.74,.3,.2],[.95,.45,.22]]){
+    const tri=(a,l,cor)=>{x.fillStyle=cor;x.beginPath();x.moveTo(W*(px-l),hz-hz*alt+hz*a);x.lineTo(W*px,hz-hz*alt);x.lineTo(W*(px+l),hz-hz*alt+hz*a);x.fill();};
+    tri(alt+.05,larg,m.monte);tri(alt*.3,larg*.3,m.pico);
+  }
+  return new THREE.CanvasTexture(c);
+}
+const flocos=new THREE.BufferGeometry(),pos=[];
+for(let i=0;i<500;i++)pos.push(Math.random()*24-12,Math.random()*9,Math.random()*-30+6);
+flocos.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+const neve=new THREE.Points(flocos,new THREE.PointsMaterial({color:0xffffff,size:.09}));cena.add(neve);
+const policia=new THREE.Group();cena.add(policia);policia.position.z=4;
+montar(policia,carros[3]);
+const luzA=caixa(.35,.2,.3,0xff0000,-.22,1.2,.1,policia),luzB=caixa(.35,.2,.3,0x0066ff,.22,1.2,.1,policia);
+function aplicarMapa(){
+  const m=mapas[mapaAtual];
+  if(cena.background)cena.background.dispose();
+  cena.background=ceu(m);cena.fog=new THREE.Fog(m.ceu[1],45,150);
+  chao.material.color.set(m.chao);pista.material.color.set(m.pista);matCopa.color.set(m.copa);
+  matCacto.visible=m.nome==='Deserto';matTronco.visible=matCopa.visible=!matCacto.visible;
+  neve.visible=matNeve.visible=m.nome==='Neve';
+  $('mapa').textContent='Mapa: '+m.nome;
+}
+$('mapa').onclick=()=>{mapaAtual=(mapaAtual+1)%mapas.length;try{localStorage.setItem('mapa',mapaAtual)}catch(e){}aplicarMapa();};
+addEventListener('resize',aplicarMapa);aplicarMapa();
+const moedaG=new THREE.CylinderGeometry(.45,.45,.12,20);moedaG.rotateX(Math.PI/2);
+const faixas=[-2.3,0,2.3];
+let itens=[],faixa=1,jogando=false,moedas=0,dist=0,proximo=0,recorde=0,antes=0,fim=0;
+try{recorde=+localStorage.getItem('recorde')||0}catch(e){}
+let ima=0,chuva=0,semObst=0,linhas=0,espera=25;
+function novaMoeda(f){const m=new THREE.Mesh(moedaG,mat(0xffc93c));m.position.set(faixas[f],.8,-70);cena.add(m);itens.push({o:m,moeda:true});}
+function novaSurpresa(f){const g=new THREE.Group();caixa(1,1,1,0x9b5de5,0,0,0,g);caixa(1.04,.2,1.04,0xffc93c,0,0,0,g);caixa(.2,1.04,1.04,0xffc93c,0,0,0,g);g.position.set(faixas[f],.9,-70);cena.add(g);itens.push({o:g,surpresa:true});}
+function premio(){
+  const n=Math.floor(Math.random()*3);
+  if(n===2){ima=8;return;}
+  if(n===0)semObst=7;else{chuva=6;semObst=7;}
+  for(const i of itens)if(!i.moeda&&!i.surpresa){i.fora=true;cena.remove(i.o);}
+}
+function criarLinha(){
+  const livre=[0,1,2].sort(()=>Math.random()-.5);
+  const obst=new THREE.Group();
+  const tipo=Math.floor(Math.random()*3);
+  if(tipo===0){ // barreira
+    caixa(1.5,1,.8,0xff7b00,0,.5,0,obst);caixa(1.52,.22,.82,0xffffff,0,.6,0,obst);
+  }else if(tipo===1){ // cone
+    caixa(1.3,.15,1.3,0x222222,0,.08,0,obst);
+    const c=new THREE.Mesh(new THREE.ConeGeometry(.6,1.8,16),mat(0xff3d00));c.position.y=1;obst.add(c);
+    const f=new THREE.Mesh(new THREE.CylinderGeometry(.25,.37,.36,16),mat(0xffffff));f.position.y=1;obst.add(f);
+  }else{ // pedras
+    for(const [raio,px,py] of [[.75,-.15,.6],[.45,.55,.35],[.35,.1,1.3]]){const p=new THREE.Mesh(new THREE.DodecahedronGeometry(raio),mat(0x7d7f85));p.position.set(px,py,0);obst.add(p);}
+  }
+  obst.position.set(faixas[livre[0]],0,-70);if(semObst<=0){cena.add(obst);itens.push({o:obst,moeda:false});}
+  linhas++;
+  if(chuva>0)[0,1,2].forEach(novaMoeda);
+  else if(espera<=0){novaSurpresa(livre[2]);espera=30+Math.random()*15;}
+  else if(Math.random()<.75)novaMoeda(livre[1]);
+}
+function placar(){$('moedas').textContent='Moedas: '+saldo;$('dist').textContent=Math.floor(dist)+' m';}
+function comecar(){
+  itens.forEach(i=>cena.remove(i.o));itens=[];faixa=1;carro.position.x=0;moedas=0;dist=0;proximo=0;ima=chuva=semObst=linhas=0;espera=25;jogando=true;$('tela').style.display='none';placar();
+}
+function bater(){
+  jogando=false;fim=performance.now();$('aviso').textContent='';
+  const novo=moedas>recorde;if(novo){recorde=moedas;try{localStorage.setItem('recorde',recorde)}catch(e){}}
+  $('titulo').textContent=novo?'Novo recorde!':'Bateu!';
+  $('texto').textContent=`Você pegou ${moedas} moeda(s) em ${Math.floor(dist)} m. Recorde: ${recorde}. Você tem ${saldo} moeda(s) guardada(s).`;
+  $('jogar').textContent='Jogar de novo';$('tela').style.display='flex';
+}
+const mover=d=>{if(jogando)faixa=Math.max(0,Math.min(2,faixa+d));};
+$('jogar').onclick=()=>{if(performance.now()-fim>400)comecar();};
+addEventListener('pointerdown',e=>{if(e.target.tagName!=='BUTTON')mover(e.clientX<innerWidth/2?-1:1);});
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(k==='arrowleft'||k==='a')mover(-1);if(k==='arrowright'||k==='d')mover(1);});
+function loop(t){
+  const dt=Math.min((t-antes)/1000||0,.05);antes=t;
+  if(jogando){
+    const vel=14+Math.min(dist/40,20);
+    dist+=vel*dt/2;proximo-=vel*dt;
+    if(proximo<=0){criarLinha();proximo=chuva>0?4:14;}
+    ima-=dt;chuva-=dt;semObst-=dt;espera-=dt;
+    $('aviso').textContent=ima>0?'Ímã ligado! '+Math.ceil(ima):chuva>0?'Chuva de moedas!':semObst>0?'Pista livre!':'';
+    for(const e of enfeites){e.position.z+=vel*dt;if(e.position.z>10)e.position.z-=120;}
+    carro.position.x+=(faixas[faixa]-carro.position.x)*Math.min(1,dt*12);
+    for(const i of itens){
+      i.o.position.z+=vel*dt;if(i.moeda)i.o.rotation.y+=dt*4;
+      if(i.surpresa)i.o.rotation.y+=dt*2;
+      if(ima>0&&i.moeda&&i.o.position.z>-16&&i.o.position.z<1){const k=Math.min(1,dt*9);i.o.position.x+=(carro.position.x-i.o.position.x)*k;i.o.position.z-=i.o.position.z*k;}
+      if(!i.fora&&Math.abs(i.o.position.z)<1.2&&Math.abs(i.o.position.x-carro.position.x)<1.2){
+        if(i.surpresa){i.fora=true;cena.remove(i.o);premio();}else if(i.moeda){moedas++;saldo++;salvar();i.fora=true;cena.remove(i.o);}else bater();
+      }
+      if(i.o.position.z>10){i.fora=true;cena.remove(i.o);}
+    }
+    itens=itens.filter(i=>!i.fora);placar();
+  }
+  policia.visible=$('loja').hidden;
+  policia.position.x+=(carro.position.x-policia.position.x)*Math.min(1,dt*5);
+  policia.position.z+=((jogando||!fim?4:2)-policia.position.z)*Math.min(1,dt*3);
+  const pisca=Math.floor(t/200)%2;
+  luzA.material.color.set(pisca?0xff0000:0x550000);luzB.material.color.set(pisca?0x001a55:0x0066ff);
+  if(neve.visible){const a=flocos.attributes.position;for(let i=0;i<a.count;i++){let y=a.getY(i)-dt*2;if(y<0)y+=9;a.setY(i,y);}a.needsUpdate=true;}
+  r.render(cena,cam);requestAnimationFrame(loop);
+}
+placar();requestAnimationFrame(loop);
+}
+</script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');</script>
+</body>
+</html>
